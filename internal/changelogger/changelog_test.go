@@ -89,9 +89,9 @@ func TestChangelogWritePrependsNewReleaseBeforeExistingReleases(t *testing.T) {
 		RepositoryLink: "https://git.example/app/-/tags/",
 	}, fixedTime)
 
-	err := changelog.Write(path, "1.2.3", "- Реализовано:\n  - Добавлен экспорт\n")
-	if err != nil {
-		t.Fatalf("Write() error = %v", err)
+	written, err := changelog.Write(path, "1.2.3", "- Реализовано:\n  - Добавлен экспорт\n")
+	if err != nil || !written {
+		t.Fatalf("Write() = (%t, %v), want (true, nil)", written, err)
 	}
 
 	content := readFile(t, path)
@@ -115,15 +115,35 @@ func TestChangelogWriteAppendsReleaseWhenNoExistingReleaseHeader(t *testing.T) {
 		RepositoryLink: "https://git.example/app/-/tags/",
 	}, fixedTime)
 
-	err := changelog.Write(path, "1.2.3", "- Исправлено:\n  - Устранена ошибка\n")
-	if err != nil {
-		t.Fatalf("Write() error = %v", err)
+	written, err := changelog.Write(path, "1.2.3", "- Исправлено:\n  - Устранена ошибка\n")
+	if err != nil || !written {
+		t.Fatalf("Write() = (%t, %v), want (true, nil)", written, err)
 	}
 
 	want := "# History\n\n## [ [1.2.3](https://git.example/app/-/tags/1.2.3) ] - 15.06.2026\n\n" +
 		"- Исправлено:\n  - Устранена ошибка\n\n"
 	if got := readFile(t, path); got != want {
 		t.Fatalf("written changelog mismatch\nwant:\n%s\ngot:\n%s", want, got)
+	}
+}
+
+func TestChangelogWriteMatchesReleaseByExactVersion(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "CHANGELOG.md")
+	initial := "## [ [1.2.30](https://old.example/tags/1.2.30) ] - 01.01.2026\n\n- Ручная правка\n"
+	writeFile(t, path, initial)
+	changelog := NewChangelog(Config{RepositoryLink: "https://new.example/tags/"}, fixedTime)
+
+	written, err := changelog.Write(path, "1.2.30", "- Новый текст\n")
+	if err != nil || written {
+		t.Fatalf("Write() = (%t, %v), want (false, nil)", written, err)
+	}
+	if got := readFile(t, path); got != initial {
+		t.Fatalf("existing release changed:\n%s", got)
+	}
+
+	written, err = changelog.Write(path, "1.2.3", "- Другой выпуск\n")
+	if err != nil || !written {
+		t.Fatalf("Write() = (%t, %v), want (true, nil)", written, err)
 	}
 }
 

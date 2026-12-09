@@ -2,6 +2,7 @@ package changelogger
 
 import (
 	"bytes"
+	"errors"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -24,6 +25,7 @@ func TestAppRunWritesChangelogAndRunsGitWorkflow(t *testing.T) {
 
 	branch := "feature/OPS-AB222222-CD222222-assign-to-changelog"
 	runner := newScriptedRunner(map[string][]runnerResult{
+		runnerKey("git", "fetch", "--tags", "origin"):           {{}},
 		runnerKey("git", "rev-list", "--tags", "--max-count=1"): {{output: "tagcommit\n"}},
 		runnerKey("git", "describe", "--tags", "tagcommit"):     {{output: "1.2.3\n"}},
 		runnerKey("git", "rev-parse", "origin/master"):          {{output: "master123\n"}},
@@ -63,6 +65,7 @@ func TestAppRunWritesChangelogAndRunsGitWorkflow(t *testing.T) {
 	}
 
 	wantCommands := [][]string{
+		{"git", "fetch", "--tags", "origin"},
 		{"git", "rev-list", "--tags", "--max-count=1"},
 		{"git", "describe", "--tags", "tagcommit"},
 		{"git", "rev-parse", "origin/master"},
@@ -86,6 +89,77 @@ func TestAppRunWritesChangelogAndRunsGitWorkflow(t *testing.T) {
 	}
 }
 
+func TestAppRunSkipsReleaseAlreadyInChangelog(t *testing.T) {
+	dir := t.TempDir()
+	chdir(t, dir)
+	setUserConfigContent(t, dir, `{"taskSystemLink":"https://tracker.example","taskLinkMode":"never","changelogMode":"current"}`)
+	writeFile(t, ".env", "REPOSITORY_LINK=https://git.example/group/app/-/tags/\n")
+	writeFile(t, "CHANGELOG.md", "# History\n")
+
+	run := func(input string) (string, error) {
+		runner := newScriptedRunner(map[string][]runnerResult{
+			runnerKey("git", "fetch", "--tags", "origin"):           {{}},
+			runnerKey("git", "rev-list", "--tags", "--max-count=1"): {{output: "tagcommit\n"}},
+			runnerKey("git", "describe", "--tags", "tagcommit"):     {{output: "1.2.3\n"}},
+			runnerKey("git", "rev-parse", "origin/master"):          {{output: "master123\n"}},
+			runnerKey("git", "log", "--pretty=format:%h|%an|%s|%cs", "--no-merges", "1.2.3..HEAD"): {{
+				output: "001|Dev One|[OPS-AB111111-CD111111] fix: исправлена проверка|2026-01-01",
+			}},
+			runnerKey("git", "cherry", "-v", "master123", "1.2.3"): {{}},
+		})
+		var output bytes.Buffer
+		err := NewApp(nil, strings.NewReader(input), &output, fixedTime, runner).Run()
+		return output.String(), err
+	}
+
+	if output, err := run("\n\nn\n\n"); err != nil {
+		t.Fatalf("first Run() error = %v\noutput:\n%s", err, output)
+	}
+	original := readFile(t, "CHANGELOG.md")
+	if !strings.Contains(original, "## [ [1.2.4](") {
+		t.Fatalf("first run did not write the release:\n%s", original)
+	}
+
+	output, err := run("\n\ny\n\n")
+	if content := readFile(t, "CHANGELOG.md"); content != original {
+		t.Fatalf("second run changed the changelog:\n%s", content)
+	}
+	if err != nil {
+		t.Fatalf("second Run() error = %v\noutput:\n%s", err, output)
+	}
+	if !strings.Contains(output, "Версия 1.2.4 уже есть в CHANGELOG.md") || strings.Contains(output, "Создать коммит?") {
+		t.Fatalf("second run did not report skipping the release without a commit prompt:\n%s", output)
+	}
+}
+
+func TestAppRunStopsWhenFetchFails(t *testing.T) {
+	dir := t.TempDir()
+	chdir(t, dir)
+	setUserConfig(t, dir)
+
+	writeFile(t, ".env", "REPOSITORY_LINK=https://git.example/group/app/-/tags/\n")
+	const initialChangelog = "# History\n"
+	writeFile(t, "CHANGELOG.md", initialChangelog)
+
+	fetchErr := errors.New("origin unavailable")
+	runner := newScriptedRunner(map[string][]runnerResult{
+		runnerKey("git", "fetch", "--tags", "origin"): {{err: fetchErr}},
+	})
+	var output bytes.Buffer
+	app := NewApp(nil, strings.NewReader(""), &output, fixedTime, runner)
+
+	if err := app.Run(); !errors.Is(err, fetchErr) {
+		t.Fatalf("Run() error = %v, want wrapped %v", err, fetchErr)
+	}
+	wantCommands := [][]string{{"git", "fetch", "--tags", "origin"}}
+	if !reflect.DeepEqual(runner.commands, wantCommands) {
+		t.Fatalf("commands = %#v, want %#v", runner.commands, wantCommands)
+	}
+	if changelog := readFile(t, "CHANGELOG.md"); changelog != initialChangelog {
+		t.Fatalf("CHANGELOG.md changed after failed fetch:\n%s", changelog)
+	}
+}
+
 func TestAppRunUsesTagLinkArgumentBeforeEnvAndGitRemote(t *testing.T) {
 	dir := t.TempDir()
 	chdir(t, dir)
@@ -101,6 +175,7 @@ func TestAppRunUsesTagLinkArgumentBeforeEnvAndGitRemote(t *testing.T) {
 
 	branch := "feature/OPS-AB111111-CD111111-assign-to-changelog"
 	runner := newScriptedRunner(map[string][]runnerResult{
+		runnerKey("git", "fetch", "--tags", "origin"):           {{}},
 		runnerKey("git", "rev-list", "--tags", "--max-count=1"): {{output: "tagcommit\n"}},
 		runnerKey("git", "describe", "--tags", "tagcommit"):     {{output: "1.2.3\n"}},
 		runnerKey("git", "rev-parse", "origin/master"):          {{output: "master123\n"}},
@@ -151,6 +226,7 @@ func TestAppRunCanWriteChangelogWithoutTaskLinks(t *testing.T) {
 
 	branch := "feature/OPS-AB111111-CD111111-assign-to-changelog"
 	runner := newScriptedRunner(map[string][]runnerResult{
+		runnerKey("git", "fetch", "--tags", "origin"):           {{}},
 		runnerKey("git", "rev-list", "--tags", "--max-count=1"): {{output: "tagcommit\n"}},
 		runnerKey("git", "describe", "--tags", "tagcommit"):     {{output: "1.2.3\n"}},
 		runnerKey("git", "rev-parse", "origin/master"):          {{output: "master123\n"}},
@@ -198,6 +274,7 @@ func TestAppRunDoesNotAddTaskLinksByDefault(t *testing.T) {
 
 	branch := "feature/OPS-AB111111-CD111111-assign-to-changelog"
 	runner := newScriptedRunner(map[string][]runnerResult{
+		runnerKey("git", "fetch", "--tags", "origin"):           {{}},
 		runnerKey("git", "rev-list", "--tags", "--max-count=1"): {{output: "tagcommit\n"}},
 		runnerKey("git", "describe", "--tags", "tagcommit"):     {{output: "1.2.3\n"}},
 		runnerKey("git", "rev-parse", "origin/master"):          {{output: "master123\n"}},
@@ -246,6 +323,7 @@ func TestAppRunCanSaveTaskLinkAndCommitPreferences(t *testing.T) {
 
 	branch := "feature/OPS-AB111111-CD111111-assign-to-changelog"
 	runner := newScriptedRunner(map[string][]runnerResult{
+		runnerKey("git", "fetch", "--tags", "origin"):           {{}},
 		runnerKey("git", "rev-list", "--tags", "--max-count=1"): {{output: "tagcommit\n"}},
 		runnerKey("git", "describe", "--tags", "tagcommit"):     {{output: "1.2.3\n"}},
 		runnerKey("git", "rev-parse", "origin/master"):          {{output: "master123\n"}},
@@ -302,6 +380,7 @@ func TestAppRunUsesSavedPreferencesWithoutAskingAgain(t *testing.T) {
 
 	branch := "feature/OPS-AB111111-CD111111-assign-to-changelog"
 	runner := newScriptedRunner(map[string][]runnerResult{
+		runnerKey("git", "fetch", "--tags", "origin"):           {{}},
 		runnerKey("git", "rev-list", "--tags", "--max-count=1"): {{output: "tagcommit\n"}},
 		runnerKey("git", "describe", "--tags", "tagcommit"):     {{output: "1.2.3\n"}},
 		runnerKey("git", "rev-parse", "origin/master"):          {{output: "master123\n"}},
@@ -358,6 +437,7 @@ func TestAppRunCanWriteChangelogOnCurrentBranch(t *testing.T) {
 	writeFile(t, filepath.Join(dir, "CHANGELOG.md"), "# History\n")
 
 	runner := newScriptedRunner(map[string][]runnerResult{
+		runnerKey("git", "fetch", "--tags", "origin"):           {{}},
 		runnerKey("git", "rev-list", "--tags", "--max-count=1"): {{output: "tagcommit\n"}},
 		runnerKey("git", "describe", "--tags", "tagcommit"):     {{output: "1.2.3\n"}},
 		runnerKey("git", "rev-parse", "origin/master"):          {{output: "master123\n"}},
@@ -417,6 +497,7 @@ func TestAppRunUsesSavedChangelogBranchModeWithoutAsking(t *testing.T) {
 
 	branch := "feature/OPS-AB111111-CD111111-assign-to-changelog"
 	runner := newScriptedRunner(map[string][]runnerResult{
+		runnerKey("git", "fetch", "--tags", "origin"):           {{}},
 		runnerKey("git", "rev-list", "--tags", "--max-count=1"): {{output: "tagcommit\n"}},
 		runnerKey("git", "describe", "--tags", "tagcommit"):     {{output: "1.2.3\n"}},
 		runnerKey("git", "rev-parse", "origin/master"):          {{output: "master123\n"}},
@@ -430,7 +511,7 @@ func TestAppRunUsesSavedChangelogBranchModeWithoutAsking(t *testing.T) {
 	})
 
 	var output bytes.Buffer
-	input := strings.NewReader("\n")
+	input := strings.NewReader("\n\n")
 	app := NewApp(nil, input, &output, fixedTime, runner)
 
 	if err := app.Run(); err != nil {
@@ -442,6 +523,7 @@ func TestAppRunUsesSavedChangelogBranchModeWithoutAsking(t *testing.T) {
 	}
 
 	wantCommands := [][]string{
+		{"git", "fetch", "--tags", "origin"},
 		{"git", "rev-list", "--tags", "--max-count=1"},
 		{"git", "describe", "--tags", "tagcommit"},
 		{"git", "rev-parse", "origin/master"},
@@ -453,6 +535,50 @@ func TestAppRunUsesSavedChangelogBranchModeWithoutAsking(t *testing.T) {
 	}
 	if !reflect.DeepEqual(runner.commands, wantCommands) {
 		t.Fatalf("commands = %#v, want %#v", runner.commands, wantCommands)
+	}
+}
+
+func TestAppRunCancelsBeforeCreatingBranch(t *testing.T) {
+	for _, tt := range []struct {
+		name   string
+		answer string
+		want   string
+	}{
+		{name: "declined", answer: "n\n", want: "выполнение команды отменено"},
+		{name: "closed input", answer: "", want: "ввод завершён"},
+		{name: "only whitespace before EOF", answer: "  ", want: "ввод завершён"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			dir := t.TempDir()
+			chdir(t, dir)
+			setUserConfigContent(t, dir, `{"taskSystemLink":"https://tracker.example","taskLinkMode":"never","changelogMode":"branch"}`)
+			writeFile(t, ".env", "REPOSITORY_LINK=https://git.example/group/app/-/tags/\n")
+			const initialChangelog = "# History\n"
+			writeFile(t, "CHANGELOG.md", initialChangelog)
+
+			runner := newScriptedRunner(map[string][]runnerResult{
+				runnerKey("git", "fetch", "--tags", "origin"):           {{}},
+				runnerKey("git", "rev-list", "--tags", "--max-count=1"): {{output: "tagcommit\n"}},
+				runnerKey("git", "describe", "--tags", "tagcommit"):     {{output: "1.2.3\n"}},
+				runnerKey("git", "rev-parse", "origin/master"):          {{output: "master123\n"}},
+				runnerKey("git", "log", "--pretty=format:%h|%an|%s|%cs", "--no-merges", "1.2.3..develop"): {{
+					output: "001|Dev One|[OPS-AB111111-CD111111] fix: исправлена проверка|2026-01-01",
+				}},
+				runnerKey("git", "cherry", "-v", "master123", "1.2.3"): {{}},
+			})
+			app := NewApp(nil, strings.NewReader("\n\n"+tt.answer), &bytes.Buffer{}, fixedTime, runner)
+			if err := app.Run(); err == nil || !strings.Contains(err.Error(), tt.want) {
+				t.Fatalf("Run() error = %v, want %q", err, tt.want)
+			}
+			for _, command := range runner.commands {
+				if command[1] == "checkout" || command[1] == "branch" {
+					t.Fatalf("Run() used a branch command before confirmation: %v", command)
+				}
+			}
+			if got := readFile(t, "CHANGELOG.md"); got != initialChangelog {
+				t.Fatalf("changelog changed after cancellation:\n%s", got)
+			}
+		})
 	}
 }
 
@@ -471,6 +597,7 @@ func TestAppRunAcceptsDefaultYesForFinalConfirmation(t *testing.T) {
 
 	branch := "feature/OPS-AB111111-CD111111-assign-to-changelog"
 	runner := newScriptedRunner(map[string][]runnerResult{
+		runnerKey("git", "fetch", "--tags", "origin"):           {{}},
 		runnerKey("git", "rev-list", "--tags", "--max-count=1"): {{output: "tagcommit\n"}},
 		runnerKey("git", "describe", "--tags", "tagcommit"):     {{output: "1.2.3\n"}},
 		runnerKey("git", "rev-parse", "origin/master"):          {{output: "master123\n"}},
@@ -521,6 +648,7 @@ func TestAppRunSkipsFinalConfirmationWhenCommitPreferenceIsSaved(t *testing.T) {
 
 	branch := "feature/OPS-AB111111-CD111111-assign-to-changelog"
 	runner := newScriptedRunner(map[string][]runnerResult{
+		runnerKey("git", "fetch", "--tags", "origin"):           {{}},
 		runnerKey("git", "rev-list", "--tags", "--max-count=1"): {{output: "tagcommit\n"}},
 		runnerKey("git", "describe", "--tags", "tagcommit"):     {{output: "1.2.3\n"}},
 		runnerKey("git", "rev-parse", "origin/master"):          {{output: "master123\n"}},
@@ -566,6 +694,7 @@ func TestAppRunWritesChangelogWithoutCommitWhenCommitIsDeclined(t *testing.T) {
 
 	branch := "feature/OPS-AB111111-CD111111-assign-to-changelog"
 	runner := newScriptedRunner(map[string][]runnerResult{
+		runnerKey("git", "fetch", "--tags", "origin"):           {{}},
 		runnerKey("git", "rev-list", "--tags", "--max-count=1"): {{output: "tagcommit\n"}},
 		runnerKey("git", "describe", "--tags", "tagcommit"):     {{output: "1.2.3\n"}},
 		runnerKey("git", "rev-parse", "origin/master"):          {{output: "master123\n"}},
@@ -595,6 +724,7 @@ func TestAppRunWritesChangelogWithoutCommitWhenCommitIsDeclined(t *testing.T) {
 	}
 
 	wantCommands := [][]string{
+		{"git", "fetch", "--tags", "origin"},
 		{"git", "rev-list", "--tags", "--max-count=1"},
 		{"git", "describe", "--tags", "tagcommit"},
 		{"git", "rev-parse", "origin/master"},
@@ -624,6 +754,7 @@ func TestAppRunReturnsErrorWhenNoSupportedCommitsFound(t *testing.T) {
 	}, "\n"))
 
 	runner := newScriptedRunner(map[string][]runnerResult{
+		runnerKey("git", "fetch", "--tags", "origin"):           {{}},
 		runnerKey("git", "rev-list", "--tags", "--max-count=1"): {{output: "tagcommit\n"}},
 		runnerKey("git", "describe", "--tags", "tagcommit"):     {{output: "1.2.3\n"}},
 		runnerKey("git", "rev-parse", "origin/master"):          {{output: "master123\n"}},
@@ -633,7 +764,7 @@ func TestAppRunReturnsErrorWhenNoSupportedCommitsFound(t *testing.T) {
 		runnerKey("git", "cherry", "-v", "master123", "1.2.3"): {{output: ""}},
 	})
 
-	app := NewApp(nil, strings.NewReader(""), &bytes.Buffer{}, fixedTime, runner)
+	app := NewApp(nil, strings.NewReader("\n\n\n"), &bytes.Buffer{}, fixedTime, runner)
 	err := app.Run()
 	if err == nil {
 		t.Fatal("Run() error = nil, want error")
@@ -733,7 +864,7 @@ func TestAskConfirmationAcceptsYesOnly(t *testing.T) {
 	}
 }
 
-func TestReadLineTrimsWhitespaceAndAllowsEOF(t *testing.T) {
+func TestReadLineAcceptsAnExplicitAnswerWithoutTrailingNewline(t *testing.T) {
 	app := NewApp(nil, strings.NewReader("  value  "), &bytes.Buffer{}, fixedTime, newScriptedRunner(nil))
 
 	got, err := app.readLine()

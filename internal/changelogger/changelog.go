@@ -80,22 +80,28 @@ func (changelog Changelog) Body(lines []string) string {
 	return builder.String()
 }
 
-func (changelog Changelog) Write(path string, tag string, body string) error {
+// Write adds a release and reports whether the changelog changed.
+func (changelog Changelog) Write(path string, tag string, body string) (bool, error) {
 	contentBytes, err := os.ReadFile(path)
 	if err != nil {
-		return fmt.Errorf("прочитать changelog: %w", err)
+		return false, fmt.Errorf("прочитать changelog: %w", err)
+	}
+
+	content := string(contentBytes)
+	releaseHeading := "## [ [" + tag + "]("
+	if strings.HasPrefix(content, releaseHeading) || strings.Contains(content, "\n"+releaseHeading) {
+		return false, nil
 	}
 
 	title := fmt.Sprintf(
-		"## [ [%s](%s%s) ] - %s\n\n",
-		tag,
+		"%s%s%s) ] - %s\n\n",
+		releaseHeading,
 		changelog.config.RepositoryLink,
 		tag,
 		changelog.now().Format("02.01.2006"),
 	)
 
 	insert := title + body + "\n"
-	content := string(contentBytes)
 
 	pos := strings.Index(content, "## [")
 	if pos < 0 {
@@ -108,10 +114,10 @@ func (changelog Changelog) Write(path string, tag string, body string) error {
 	}
 
 	if err := os.WriteFile(path, []byte(content), 0644); err != nil {
-		return fmt.Errorf("записать changelog: %w", err)
+		return false, fmt.Errorf("записать changelog: %w", err)
 	}
 
-	return nil
+	return true, nil
 }
 
 func ParseCommitLine(line string) (CommitChange, bool) {

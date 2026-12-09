@@ -54,6 +54,10 @@ func (app App) Run() error {
 		config.RepositoryLink = repositoryLink
 	}
 
+	if err := app.git.FetchTags(); err != nil {
+		return err
+	}
+
 	lastTag, err := app.git.LastTag()
 	if err != nil {
 		return err
@@ -124,10 +128,6 @@ func (app App) Run() error {
 		if err != nil {
 			return err
 		}
-
-		if err := app.git.CreateBranch(branchName); err != nil {
-			return err
-		}
 	}
 
 	if normalizePreferenceMode(config.CommitMode) == preferenceAsk {
@@ -136,8 +136,19 @@ func (app App) Run() error {
 		}
 	}
 
-	if err := changelog.Write(config.ChangelogPath, newVersion.String(), answerBody); err != nil {
+	if branchName != "" {
+		if err := app.git.CreateBranch(branchName); err != nil {
+			return err
+		}
+	}
+
+	written, err := changelog.Write(config.ChangelogPath, newVersion.String(), answerBody)
+	if err != nil {
 		return err
+	}
+	if !written {
+		app.print(fmt.Sprintf("Версия %s уже есть в CHANGELOG.md. Файл не изменён.\n", newVersion.String()))
+		return nil
 	}
 	app.printColored("Файл CHANGELOG.md успешно отредактирован:  \n", green)
 
@@ -378,11 +389,15 @@ func (app App) askPreferenceMode(question string, alwaysLabel string, neverLabel
 
 func (app App) readLine() (string, error) {
 	line, err := app.input.ReadString('\n')
+	answer := strings.TrimSpace(line)
+	if err == io.EOF && answer == "" {
+		return "", fmt.Errorf("ввод завершён, выполнение команды отменено: %w", err)
+	}
 	if err != nil && err != io.EOF {
 		return "", err
 	}
 
-	return strings.TrimSpace(line), nil
+	return answer, nil
 }
 
 func (app App) print(message string) {

@@ -62,6 +62,29 @@ download() {
     fail "нужен curl или wget для скачивания бинарника"
 }
 
+verify_binary() {
+    expected_hash="$(LC_ALL=C awk -v artifact="$3" '
+        $2 == artifact || $2 == ("*" artifact) {
+            matches++
+            if (NF == 2) digest = $1
+        }
+        END {
+            if (matches != 1 || length(digest) != 64 || digest !~ /^[[:xdigit:]]+$/) exit 1
+            print tolower(digest)
+        }
+    ' "$2")" || fail "не удалось найти корректную SHA-256 для $3 в checksums.txt"
+
+    if command -v sha256sum >/dev/null 2>&1; then
+        actual_hash="$(sha256sum < "$1")" || fail "не удалось вычислить SHA-256 для $3"
+    elif command -v shasum >/dev/null 2>&1; then
+        actual_hash="$(shasum -a 256 < "$1")" || fail "не удалось вычислить SHA-256 для $3"
+    else
+        fail "для проверки SHA-256 нужен sha256sum или shasum"
+    fi
+
+    [ "${actual_hash%% *}" = "$expected_hash" ] || fail "контрольная сумма SHA-256 не совпадает для $3"
+}
+
 install_binary() {
     source_path="$1"
     target_path="$install_dir/$app_name"
@@ -91,10 +114,13 @@ trap 'rm -rf "$tmp_dir"' EXIT INT TERM
 
 url="$base_url/$artifact"
 tmp_binary="$tmp_dir/$app_name"
+manifest="$tmp_dir/checksums.txt"
 
 info "Скачиваю $url"
 download "$url" "$tmp_binary"
-chmod +x "$tmp_binary"
+info "Проверяю SHA-256 для $artifact"
+download "$base_url/checksums.txt" "$manifest" || fail "не удалось скачать checksums.txt"
+verify_binary "$tmp_binary" "$manifest" "$artifact"
 
 install_binary "$tmp_binary"
 

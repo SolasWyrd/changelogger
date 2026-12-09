@@ -27,6 +27,14 @@ type Git struct {
 	runner Runner
 }
 
+func (git Git) FetchTags() error {
+	if _, err := git.runner.Run("git", "fetch", "--tags", "origin"); err != nil {
+		return fmt.Errorf("обновить теги из origin: %w", err)
+	}
+
+	return nil
+}
+
 func (git Git) LastTag() (string, error) {
 	commit, err := git.runner.Run("git", "rev-list", "--tags", "--max-count=1")
 	if err != nil {
