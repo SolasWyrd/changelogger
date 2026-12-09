@@ -96,23 +96,26 @@ func TestAppRunSkipsReleaseAlreadyInChangelog(t *testing.T) {
 	writeFile(t, ".env", "REPOSITORY_LINK=https://git.example/group/app/-/tags/\n")
 	writeFile(t, "CHANGELOG.md", "# History\n")
 
-	run := func(input string) (string, error) {
-		runner := newScriptedRunner(map[string][]runnerResult{
+	run := func(input string, expectFullWorkflow bool) (string, error) {
+		results := map[string][]runnerResult{
 			runnerKey("git", "fetch", "--tags", "origin"):           {{}},
 			runnerKey("git", "rev-list", "--tags", "--max-count=1"): {{output: "tagcommit\n"}},
 			runnerKey("git", "describe", "--tags", "tagcommit"):     {{output: "1.2.3\n"}},
-			runnerKey("git", "rev-parse", "origin/master"):          {{output: "master123\n"}},
-			runnerKey("git", "log", "--pretty=format:%h|%an|%s|%cs", "--no-merges", "1.2.3..HEAD"): {{
+		}
+		if expectFullWorkflow {
+			results[runnerKey("git", "rev-parse", "origin/master")] = []runnerResult{{output: "master123\n"}}
+			results[runnerKey("git", "log", "--pretty=format:%h|%an|%s|%cs", "--no-merges", "1.2.3..HEAD")] = []runnerResult{{
 				output: "001|Dev One|[OPS-AB111111-CD111111] fix: исправлена проверка|2026-01-01",
-			}},
-			runnerKey("git", "cherry", "-v", "master123", "1.2.3"): {{}},
-		})
+			}}
+			results[runnerKey("git", "cherry", "-v", "master123", "1.2.3")] = []runnerResult{{}}
+		}
+		runner := newScriptedRunner(results)
 		var output bytes.Buffer
 		err := NewApp(nil, strings.NewReader(input), &output, fixedTime, runner).Run()
 		return output.String(), err
 	}
 
-	if output, err := run("\n\nn\n\n"); err != nil {
+	if output, err := run("\n\nn\n\n", true); err != nil {
 		t.Fatalf("first Run() error = %v\noutput:\n%s", err, output)
 	}
 	original := readFile(t, "CHANGELOG.md")
@@ -120,15 +123,15 @@ func TestAppRunSkipsReleaseAlreadyInChangelog(t *testing.T) {
 		t.Fatalf("first run did not write the release:\n%s", original)
 	}
 
-	output, err := run("\n\ny\n\n")
+	output, err := run("", false)
 	if content := readFile(t, "CHANGELOG.md"); content != original {
 		t.Fatalf("second run changed the changelog:\n%s", content)
 	}
 	if err != nil {
 		t.Fatalf("second Run() error = %v\noutput:\n%s", err, output)
 	}
-	if !strings.Contains(output, "Версия 1.2.4 уже есть в CHANGELOG.md") || strings.Contains(output, "Создать коммит?") {
-		t.Fatalf("second run did not report skipping the release without a commit prompt:\n%s", output)
+	if want := "Версия 1.2.4 уже есть в CHANGELOG.md. Файл не изменён.\n"; output != want {
+		t.Fatalf("second run output = %q, want %q", output, want)
 	}
 }
 

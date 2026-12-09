@@ -68,6 +68,15 @@ func (app App) Run() error {
 		return err
 	}
 
+	pendingVersion, err := findPendingRelease(config.ChangelogPath, version)
+	if err != nil {
+		return err
+	}
+	if pendingVersion != "" {
+		app.reportExistingRelease(pendingVersion)
+		return nil
+	}
+
 	masterCommit, err := app.git.MasterCommit()
 	if err != nil {
 		return err
@@ -147,7 +156,7 @@ func (app App) Run() error {
 		return err
 	}
 	if !written {
-		app.print(fmt.Sprintf("Версия %s уже есть в CHANGELOG.md. Файл не изменён.\n", newVersion.String()))
+		app.reportExistingRelease(newVersion.String())
 		return nil
 	}
 	app.printColored("Файл CHANGELOG.md успешно отредактирован:  \n", green)
@@ -178,6 +187,10 @@ func (app App) Run() error {
 	}
 
 	return nil
+}
+
+func (app App) reportExistingRelease(version string) {
+	app.print(fmt.Sprintf("Версия %s уже есть в CHANGELOG.md. Файл не изменён.\n", version))
 }
 
 func (app App) askVersionLevel(version Version, recommendedLevel string, recommendationReason string) (string, error) {

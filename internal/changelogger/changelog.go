@@ -1,6 +1,7 @@
 package changelogger
 
 import (
+	"errors"
 	"fmt"
 	"net/url"
 	"os"
@@ -80,6 +81,40 @@ func (changelog Changelog) Body(lines []string) string {
 	return builder.String()
 }
 
+// findPendingRelease finds a version already prepared from the current tag.
+func findPendingRelease(path string, base Version) (string, error) {
+	data, err := os.ReadFile(path)
+	if errors.Is(err, os.ErrNotExist) {
+		// The changelog may only exist in the branch selected later.
+		return "", nil
+	}
+	if err != nil {
+		return "", fmt.Errorf("прочитать changelog: %w", err)
+	}
+
+	content := string(data)
+	for _, level := range []string{"fix", "minor", "major"} {
+		next, err := base.Next(level)
+		if err != nil {
+			return "", err
+		}
+		tag := next.String()
+		if hasRelease(content, tag) {
+			return tag, nil
+		}
+	}
+	return "", nil
+}
+
+func releaseHeading(tag string) string {
+	return "## [ [" + tag + "]("
+}
+
+func hasRelease(content string, tag string) bool {
+	heading := releaseHeading(tag)
+	return strings.HasPrefix(content, heading) || strings.Contains(content, "\n"+heading)
+}
+
 // Write adds a release and reports whether the changelog changed.
 func (changelog Changelog) Write(path string, tag string, body string) (bool, error) {
 	contentBytes, err := os.ReadFile(path)
@@ -88,14 +123,13 @@ func (changelog Changelog) Write(path string, tag string, body string) (bool, er
 	}
 
 	content := string(contentBytes)
-	releaseHeading := "## [ [" + tag + "]("
-	if strings.HasPrefix(content, releaseHeading) || strings.Contains(content, "\n"+releaseHeading) {
+	if hasRelease(content, tag) {
 		return false, nil
 	}
 
 	title := fmt.Sprintf(
 		"%s%s%s) ] - %s\n\n",
-		releaseHeading,
+		releaseHeading(tag),
 		changelog.config.RepositoryLink,
 		tag,
 		changelog.now().Format("02.01.2006"),
