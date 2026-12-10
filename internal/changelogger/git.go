@@ -27,8 +27,12 @@ type Git struct {
 	runner Runner
 }
 
+const originTagRefs = "refs/changelogger/origin/tags"
+
 func (git Git) FetchTags() error {
-	if _, err := git.runner.Run("git", "fetch", "--tags", "origin"); err != nil {
+	// Tag updates and pruning are confined to the tool's refs, not refs/tags.
+	if _, err := git.runner.Run("git", "fetch", "--no-tags", "--prune", "--no-prune-tags", "--refmap=", "origin",
+		"+refs/tags/*:"+originTagRefs+"/*", "+refs/heads/master:refs/remotes/origin/master"); err != nil {
 		return fmt.Errorf("обновить теги из origin: %w", err)
 	}
 
@@ -36,7 +40,7 @@ func (git Git) FetchTags() error {
 }
 
 func (git Git) LastTag() (string, error) {
-	commit, err := git.runner.Run("git", "rev-list", "--tags", "--max-count=1")
+	commit, err := git.runner.Run("git", "rev-list", "--glob="+originTagRefs+"/*", "--max-count=1")
 	if err != nil {
 		return "", fmt.Errorf("получить последний commit тэга: %w", err)
 	}
@@ -46,7 +50,8 @@ func (git Git) LastTag() (string, error) {
 		return "", fmt.Errorf("отсутствует последний тэг")
 	}
 
-	tag, err := git.runner.Run("git", "describe", "--tags", commit)
+	tag, err := git.runner.Run("git", "for-each-ref", "--points-at", commit,
+		"--sort=refname", "--sort=-taggerdate", "--count=1", "--format=%(refname:lstrip=4)", originTagRefs)
 	if err != nil {
 		return "", fmt.Errorf("получить последний тэг: %w", err)
 	}
@@ -124,12 +129,13 @@ func repositoryTagsLink(scheme string, host string, path string) (string, error)
 }
 
 func (git Git) ChangeLines(lastTag string, masterCommit string, targetRef string) ([]string, error) {
+	tagRef := originTagRefs + "/" + lastTag
 	logOutput, err := git.runner.Run(
 		"git",
 		"log",
 		"--pretty=format:%h|%an|%s|%cs",
 		"--no-merges",
-		lastTag+".."+targetRef,
+		tagRef+".."+targetRef,
 	)
 	if err != nil {
 		return nil, fmt.Errorf("получить список коммитов: %w", err)
@@ -137,7 +143,7 @@ func (git Git) ChangeLines(lastTag string, masterCommit string, targetRef string
 
 	lines := splitLines(logOutput)
 
-	cherryOutput, err := git.runner.Run("git", "cherry", "-v", masterCommit, lastTag)
+	cherryOutput, err := git.runner.Run("git", "cherry", "-v", masterCommit, tagRef)
 	if err == nil {
 		lines = append(lines, splitLines(cherryOutput)...)
 	}

@@ -92,7 +92,7 @@ func (app App) Run() error {
 		changeTarget = "develop"
 	}
 
-	commitLines, err := app.git.ChangeLines(version.String(), masterCommit, changeTarget)
+	commitLines, err := app.git.ChangeLines(lastTag, masterCommit, changeTarget)
 	if err != nil {
 		return err
 	}

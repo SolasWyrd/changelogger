@@ -10,6 +10,11 @@ import (
 	"testing"
 )
 
+var testOriginFetchArgs = []string{
+	"fetch", "--no-tags", "--prune", "--no-prune-tags", "--refmap=", "origin",
+	"+refs/tags/*:" + originTagRefs + "/*", "+refs/heads/master:refs/remotes/origin/master",
+}
+
 func TestAppRunWritesChangelogAndRunsGitWorkflow(t *testing.T) {
 	dir := t.TempDir()
 	chdir(t, dir)
@@ -25,24 +30,24 @@ func TestAppRunWritesChangelogAndRunsGitWorkflow(t *testing.T) {
 
 	branch := "feature/OPS-AB222222-CD222222-assign-to-changelog"
 	runner := newScriptedRunner(map[string][]runnerResult{
-		runnerKey("git", "fetch", "--tags", "origin"):           {{}},
-		runnerKey("git", "rev-list", "--tags", "--max-count=1"): {{output: "tagcommit\n"}},
-		runnerKey("git", "describe", "--tags", "tagcommit"):     {{output: "1.2.3\n"}},
-		runnerKey("git", "rev-parse", "origin/master"):          {{output: "master123\n"}},
-		runnerKey("git", "log", "--pretty=format:%h|%an|%s|%cs", "--no-merges", "1.2.3..develop"): {{
+		runnerKey("git", testOriginFetchArgs...):                                    {{}},
+		runnerKey("git", "rev-list", "--glob="+originTagRefs+"/*", "--max-count=1"): {{output: "tagcommit\n"}},
+		runnerKey("git", "for-each-ref", "--points-at", "tagcommit", "--sort=refname", "--sort=-taggerdate", "--count=1", "--format=%(refname:lstrip=4)", originTagRefs): {{output: "1.2.3\n"}},
+		runnerKey("git", "rev-parse", "origin/master"): {{output: "master123\n"}},
+		runnerKey("git", "log", "--pretty=format:%h|%an|%s|%cs", "--no-merges", originTagRefs+"/1.2.3..develop"): {{
 			output: strings.Join([]string{
 				"001|Dev One|[OPS-AB111111-CD111111] feat: добавлен экспорт|2026-01-01",
 				"002|Dev Two|[OPS-AB222222-CD222222] fix: исправлена проверка|2026-01-02",
 			}, "\n"),
 		}},
-		runnerKey("git", "cherry", "-v", "master123", "1.2.3"):               {{output: ""}},
-		runnerKey("git", "branch", "--list", branch):                         {{output: ""}},
-		runnerKey("git", "checkout", "develop"):                              {{}, {}},
-		runnerKey("git", "checkout", "-b", branch):                           {{}},
-		runnerKey("git", "add", "./CHANGELOG.md"):                            {{}},
-		runnerKey("git", "commit", "-m", "wip: Отредактирован CHANGELOG.md"): {{}},
-		runnerKey("git", "push", "origin", branch):                           {{}},
-		runnerKey("git", "branch", "-D", branch):                             {{}},
+		runnerKey("git", "cherry", "-v", "master123", originTagRefs+"/1.2.3"): {{output: ""}},
+		runnerKey("git", "branch", "--list", branch):                          {{output: ""}},
+		runnerKey("git", "checkout", "develop"):                               {{}, {}},
+		runnerKey("git", "checkout", "-b", branch):                            {{}},
+		runnerKey("git", "add", "./CHANGELOG.md"):                             {{}},
+		runnerKey("git", "commit", "-m", "wip: Отредактирован CHANGELOG.md"):  {{}},
+		runnerKey("git", "push", "origin", branch):                            {{}},
+		runnerKey("git", "branch", "-D", branch):                              {{}},
 	})
 
 	var output bytes.Buffer
@@ -65,12 +70,12 @@ func TestAppRunWritesChangelogAndRunsGitWorkflow(t *testing.T) {
 	}
 
 	wantCommands := [][]string{
-		{"git", "fetch", "--tags", "origin"},
-		{"git", "rev-list", "--tags", "--max-count=1"},
-		{"git", "describe", "--tags", "tagcommit"},
+		append([]string{"git"}, testOriginFetchArgs...),
+		{"git", "rev-list", "--glob=" + originTagRefs + "/*", "--max-count=1"},
+		{"git", "for-each-ref", "--points-at", "tagcommit", "--sort=refname", "--sort=-taggerdate", "--count=1", "--format=%(refname:lstrip=4)", originTagRefs},
 		{"git", "rev-parse", "origin/master"},
-		{"git", "log", "--pretty=format:%h|%an|%s|%cs", "--no-merges", "1.2.3..develop"},
-		{"git", "cherry", "-v", "master123", "1.2.3"},
+		{"git", "log", "--pretty=format:%h|%an|%s|%cs", "--no-merges", originTagRefs + "/1.2.3..develop"},
+		{"git", "cherry", "-v", "master123", originTagRefs + "/1.2.3"},
 		{"git", "branch", "--list", branch},
 		{"git", "checkout", "develop"},
 		{"git", "checkout", "-b", branch},
@@ -98,16 +103,16 @@ func TestAppRunSkipsReleaseAlreadyInChangelog(t *testing.T) {
 
 	run := func(input string, expectFullWorkflow bool) (string, error) {
 		results := map[string][]runnerResult{
-			runnerKey("git", "fetch", "--tags", "origin"):           {{}},
-			runnerKey("git", "rev-list", "--tags", "--max-count=1"): {{output: "tagcommit\n"}},
-			runnerKey("git", "describe", "--tags", "tagcommit"):     {{output: "1.2.3\n"}},
+			runnerKey("git", testOriginFetchArgs...):                                    {{}},
+			runnerKey("git", "rev-list", "--glob="+originTagRefs+"/*", "--max-count=1"): {{output: "tagcommit\n"}},
+			runnerKey("git", "for-each-ref", "--points-at", "tagcommit", "--sort=refname", "--sort=-taggerdate", "--count=1", "--format=%(refname:lstrip=4)", originTagRefs): {{output: "1.2.3\n"}},
 		}
 		if expectFullWorkflow {
 			results[runnerKey("git", "rev-parse", "origin/master")] = []runnerResult{{output: "master123\n"}}
-			results[runnerKey("git", "log", "--pretty=format:%h|%an|%s|%cs", "--no-merges", "1.2.3..HEAD")] = []runnerResult{{
+			results[runnerKey("git", "log", "--pretty=format:%h|%an|%s|%cs", "--no-merges", originTagRefs+"/1.2.3..HEAD")] = []runnerResult{{
 				output: "001|Dev One|[OPS-AB111111-CD111111] fix: исправлена проверка|2026-01-01",
 			}}
-			results[runnerKey("git", "cherry", "-v", "master123", "1.2.3")] = []runnerResult{{}}
+			results[runnerKey("git", "cherry", "-v", "master123", originTagRefs+"/1.2.3")] = []runnerResult{{}}
 		}
 		runner := newScriptedRunner(results)
 		var output bytes.Buffer
@@ -146,7 +151,7 @@ func TestAppRunStopsWhenFetchFails(t *testing.T) {
 
 	fetchErr := errors.New("origin unavailable")
 	runner := newScriptedRunner(map[string][]runnerResult{
-		runnerKey("git", "fetch", "--tags", "origin"): {{err: fetchErr}},
+		runnerKey("git", testOriginFetchArgs...): {{err: fetchErr}},
 	})
 	var output bytes.Buffer
 	app := NewApp(nil, strings.NewReader(""), &output, fixedTime, runner)
@@ -154,7 +159,7 @@ func TestAppRunStopsWhenFetchFails(t *testing.T) {
 	if err := app.Run(); !errors.Is(err, fetchErr) {
 		t.Fatalf("Run() error = %v, want wrapped %v", err, fetchErr)
 	}
-	wantCommands := [][]string{{"git", "fetch", "--tags", "origin"}}
+	wantCommands := [][]string{append([]string{"git"}, testOriginFetchArgs...)}
 	if !reflect.DeepEqual(runner.commands, wantCommands) {
 		t.Fatalf("commands = %#v, want %#v", runner.commands, wantCommands)
 	}
@@ -178,21 +183,21 @@ func TestAppRunUsesTagLinkArgumentBeforeEnvAndGitRemote(t *testing.T) {
 
 	branch := "feature/OPS-AB111111-CD111111-assign-to-changelog"
 	runner := newScriptedRunner(map[string][]runnerResult{
-		runnerKey("git", "fetch", "--tags", "origin"):           {{}},
-		runnerKey("git", "rev-list", "--tags", "--max-count=1"): {{output: "tagcommit\n"}},
-		runnerKey("git", "describe", "--tags", "tagcommit"):     {{output: "1.2.3\n"}},
-		runnerKey("git", "rev-parse", "origin/master"):          {{output: "master123\n"}},
-		runnerKey("git", "log", "--pretty=format:%h|%an|%s|%cs", "--no-merges", "1.2.3..develop"): {{
+		runnerKey("git", testOriginFetchArgs...):                                    {{}},
+		runnerKey("git", "rev-list", "--glob="+originTagRefs+"/*", "--max-count=1"): {{output: "tagcommit\n"}},
+		runnerKey("git", "for-each-ref", "--points-at", "tagcommit", "--sort=refname", "--sort=-taggerdate", "--count=1", "--format=%(refname:lstrip=4)", originTagRefs): {{output: "1.2.3\n"}},
+		runnerKey("git", "rev-parse", "origin/master"): {{output: "master123\n"}},
+		runnerKey("git", "log", "--pretty=format:%h|%an|%s|%cs", "--no-merges", originTagRefs+"/1.2.3..develop"): {{
 			output: "001|Dev One|[OPS-AB111111-CD111111] fix: исправлена проверка|2026-01-01",
 		}},
-		runnerKey("git", "cherry", "-v", "master123", "1.2.3"):               {{output: ""}},
-		runnerKey("git", "branch", "--list", branch):                         {{output: ""}},
-		runnerKey("git", "checkout", "develop"):                              {{}, {}},
-		runnerKey("git", "checkout", "-b", branch):                           {{}},
-		runnerKey("git", "add", "./CHANGELOG.md"):                            {{}},
-		runnerKey("git", "commit", "-m", "wip: Отредактирован CHANGELOG.md"): {{}},
-		runnerKey("git", "push", "origin", branch):                           {{}},
-		runnerKey("git", "branch", "-D", branch):                             {{}},
+		runnerKey("git", "cherry", "-v", "master123", originTagRefs+"/1.2.3"): {{output: ""}},
+		runnerKey("git", "branch", "--list", branch):                          {{output: ""}},
+		runnerKey("git", "checkout", "develop"):                               {{}, {}},
+		runnerKey("git", "checkout", "-b", branch):                            {{}},
+		runnerKey("git", "add", "./CHANGELOG.md"):                             {{}},
+		runnerKey("git", "commit", "-m", "wip: Отредактирован CHANGELOG.md"):  {{}},
+		runnerKey("git", "push", "origin", branch):                            {{}},
+		runnerKey("git", "branch", "-D", branch):                              {{}},
 	})
 
 	input := strings.NewReader("2\ny\n\n\n\ny\ny\n\ny\n")
@@ -229,21 +234,21 @@ func TestAppRunCanWriteChangelogWithoutTaskLinks(t *testing.T) {
 
 	branch := "feature/OPS-AB111111-CD111111-assign-to-changelog"
 	runner := newScriptedRunner(map[string][]runnerResult{
-		runnerKey("git", "fetch", "--tags", "origin"):           {{}},
-		runnerKey("git", "rev-list", "--tags", "--max-count=1"): {{output: "tagcommit\n"}},
-		runnerKey("git", "describe", "--tags", "tagcommit"):     {{output: "1.2.3\n"}},
-		runnerKey("git", "rev-parse", "origin/master"):          {{output: "master123\n"}},
-		runnerKey("git", "log", "--pretty=format:%h|%an|%s|%cs", "--no-merges", "1.2.3..develop"): {{
+		runnerKey("git", testOriginFetchArgs...):                                    {{}},
+		runnerKey("git", "rev-list", "--glob="+originTagRefs+"/*", "--max-count=1"): {{output: "tagcommit\n"}},
+		runnerKey("git", "for-each-ref", "--points-at", "tagcommit", "--sort=refname", "--sort=-taggerdate", "--count=1", "--format=%(refname:lstrip=4)", originTagRefs): {{output: "1.2.3\n"}},
+		runnerKey("git", "rev-parse", "origin/master"): {{output: "master123\n"}},
+		runnerKey("git", "log", "--pretty=format:%h|%an|%s|%cs", "--no-merges", originTagRefs+"/1.2.3..develop"): {{
 			output: "001|Dev One|[OPS-AB111111-CD111111] fix: исправлена проверка|2026-01-01",
 		}},
-		runnerKey("git", "cherry", "-v", "master123", "1.2.3"):               {{output: ""}},
-		runnerKey("git", "branch", "--list", branch):                         {{output: ""}},
-		runnerKey("git", "checkout", "develop"):                              {{}, {}},
-		runnerKey("git", "checkout", "-b", branch):                           {{}},
-		runnerKey("git", "add", "./CHANGELOG.md"):                            {{}},
-		runnerKey("git", "commit", "-m", "wip: Отредактирован CHANGELOG.md"): {{}},
-		runnerKey("git", "push", "origin", branch):                           {{}},
-		runnerKey("git", "branch", "-D", branch):                             {{}},
+		runnerKey("git", "cherry", "-v", "master123", originTagRefs+"/1.2.3"): {{output: ""}},
+		runnerKey("git", "branch", "--list", branch):                          {{output: ""}},
+		runnerKey("git", "checkout", "develop"):                               {{}, {}},
+		runnerKey("git", "checkout", "-b", branch):                            {{}},
+		runnerKey("git", "add", "./CHANGELOG.md"):                             {{}},
+		runnerKey("git", "commit", "-m", "wip: Отредактирован CHANGELOG.md"):  {{}},
+		runnerKey("git", "push", "origin", branch):                            {{}},
+		runnerKey("git", "branch", "-D", branch):                              {{}},
 	})
 
 	input := strings.NewReader("2\nn\n\n\n\ny\ny\n\ny\n")
@@ -277,21 +282,21 @@ func TestAppRunDoesNotAddTaskLinksByDefault(t *testing.T) {
 
 	branch := "feature/OPS-AB111111-CD111111-assign-to-changelog"
 	runner := newScriptedRunner(map[string][]runnerResult{
-		runnerKey("git", "fetch", "--tags", "origin"):           {{}},
-		runnerKey("git", "rev-list", "--tags", "--max-count=1"): {{output: "tagcommit\n"}},
-		runnerKey("git", "describe", "--tags", "tagcommit"):     {{output: "1.2.3\n"}},
-		runnerKey("git", "rev-parse", "origin/master"):          {{output: "master123\n"}},
-		runnerKey("git", "log", "--pretty=format:%h|%an|%s|%cs", "--no-merges", "1.2.3..HEAD"): {{
+		runnerKey("git", testOriginFetchArgs...):                                    {{}},
+		runnerKey("git", "rev-list", "--glob="+originTagRefs+"/*", "--max-count=1"): {{output: "tagcommit\n"}},
+		runnerKey("git", "for-each-ref", "--points-at", "tagcommit", "--sort=refname", "--sort=-taggerdate", "--count=1", "--format=%(refname:lstrip=4)", originTagRefs): {{output: "1.2.3\n"}},
+		runnerKey("git", "rev-parse", "origin/master"): {{output: "master123\n"}},
+		runnerKey("git", "log", "--pretty=format:%h|%an|%s|%cs", "--no-merges", originTagRefs+"/1.2.3..HEAD"): {{
 			output: "001|Dev One|[OPS-AB111111-CD111111] fix: исправлена проверка|2026-01-01",
 		}},
-		runnerKey("git", "cherry", "-v", "master123", "1.2.3"):               {{output: ""}},
-		runnerKey("git", "branch", "--list", branch):                         {{output: ""}},
-		runnerKey("git", "checkout", "develop"):                              {{}, {}},
-		runnerKey("git", "checkout", "-b", branch):                           {{}},
-		runnerKey("git", "add", "./CHANGELOG.md"):                            {{}},
-		runnerKey("git", "commit", "-m", "wip: Отредактирован CHANGELOG.md"): {{}},
-		runnerKey("git", "push", "origin", branch):                           {{}},
-		runnerKey("git", "branch", "-D", branch):                             {{}},
+		runnerKey("git", "cherry", "-v", "master123", originTagRefs+"/1.2.3"): {{output: ""}},
+		runnerKey("git", "branch", "--list", branch):                          {{output: ""}},
+		runnerKey("git", "checkout", "develop"):                               {{}, {}},
+		runnerKey("git", "checkout", "-b", branch):                            {{}},
+		runnerKey("git", "add", "./CHANGELOG.md"):                             {{}},
+		runnerKey("git", "commit", "-m", "wip: Отредактирован CHANGELOG.md"):  {{}},
+		runnerKey("git", "push", "origin", branch):                            {{}},
+		runnerKey("git", "branch", "-D", branch):                              {{}},
 	})
 
 	var output bytes.Buffer
@@ -326,21 +331,21 @@ func TestAppRunCanSaveTaskLinkAndCommitPreferences(t *testing.T) {
 
 	branch := "feature/OPS-AB111111-CD111111-assign-to-changelog"
 	runner := newScriptedRunner(map[string][]runnerResult{
-		runnerKey("git", "fetch", "--tags", "origin"):           {{}},
-		runnerKey("git", "rev-list", "--tags", "--max-count=1"): {{output: "tagcommit\n"}},
-		runnerKey("git", "describe", "--tags", "tagcommit"):     {{output: "1.2.3\n"}},
-		runnerKey("git", "rev-parse", "origin/master"):          {{output: "master123\n"}},
-		runnerKey("git", "log", "--pretty=format:%h|%an|%s|%cs", "--no-merges", "1.2.3..HEAD"): {{
+		runnerKey("git", testOriginFetchArgs...):                                    {{}},
+		runnerKey("git", "rev-list", "--glob="+originTagRefs+"/*", "--max-count=1"): {{output: "tagcommit\n"}},
+		runnerKey("git", "for-each-ref", "--points-at", "tagcommit", "--sort=refname", "--sort=-taggerdate", "--count=1", "--format=%(refname:lstrip=4)", originTagRefs): {{output: "1.2.3\n"}},
+		runnerKey("git", "rev-parse", "origin/master"): {{output: "master123\n"}},
+		runnerKey("git", "log", "--pretty=format:%h|%an|%s|%cs", "--no-merges", originTagRefs+"/1.2.3..HEAD"): {{
 			output: "001|Dev One|[OPS-AB111111-CD111111] fix: исправлена проверка|2026-01-01",
 		}},
-		runnerKey("git", "cherry", "-v", "master123", "1.2.3"):               {{output: ""}},
-		runnerKey("git", "branch", "--list", branch):                         {{output: ""}},
-		runnerKey("git", "checkout", "develop"):                              {{}, {}},
-		runnerKey("git", "checkout", "-b", branch):                           {{}},
-		runnerKey("git", "add", "./CHANGELOG.md"):                            {{}},
-		runnerKey("git", "commit", "-m", "wip: Отредактирован CHANGELOG.md"): {{}},
-		runnerKey("git", "push", "origin", branch):                           {{}},
-		runnerKey("git", "branch", "-D", branch):                             {{}},
+		runnerKey("git", "cherry", "-v", "master123", originTagRefs+"/1.2.3"): {{output: ""}},
+		runnerKey("git", "branch", "--list", branch):                          {{output: ""}},
+		runnerKey("git", "checkout", "develop"):                               {{}, {}},
+		runnerKey("git", "checkout", "-b", branch):                            {{}},
+		runnerKey("git", "add", "./CHANGELOG.md"):                             {{}},
+		runnerKey("git", "commit", "-m", "wip: Отредактирован CHANGELOG.md"):  {{}},
+		runnerKey("git", "push", "origin", branch):                            {{}},
+		runnerKey("git", "branch", "-D", branch):                              {{}},
 	})
 
 	var output bytes.Buffer
@@ -383,17 +388,17 @@ func TestAppRunUsesSavedPreferencesWithoutAskingAgain(t *testing.T) {
 
 	branch := "feature/OPS-AB111111-CD111111-assign-to-changelog"
 	runner := newScriptedRunner(map[string][]runnerResult{
-		runnerKey("git", "fetch", "--tags", "origin"):           {{}},
-		runnerKey("git", "rev-list", "--tags", "--max-count=1"): {{output: "tagcommit\n"}},
-		runnerKey("git", "describe", "--tags", "tagcommit"):     {{output: "1.2.3\n"}},
-		runnerKey("git", "rev-parse", "origin/master"):          {{output: "master123\n"}},
-		runnerKey("git", "log", "--pretty=format:%h|%an|%s|%cs", "--no-merges", "1.2.3..HEAD"): {{
+		runnerKey("git", testOriginFetchArgs...):                                    {{}},
+		runnerKey("git", "rev-list", "--glob="+originTagRefs+"/*", "--max-count=1"): {{output: "tagcommit\n"}},
+		runnerKey("git", "for-each-ref", "--points-at", "tagcommit", "--sort=refname", "--sort=-taggerdate", "--count=1", "--format=%(refname:lstrip=4)", originTagRefs): {{output: "1.2.3\n"}},
+		runnerKey("git", "rev-parse", "origin/master"): {{output: "master123\n"}},
+		runnerKey("git", "log", "--pretty=format:%h|%an|%s|%cs", "--no-merges", originTagRefs+"/1.2.3..HEAD"): {{
 			output: "001|Dev One|[OPS-AB111111-CD111111] fix: исправлена проверка|2026-01-01",
 		}},
-		runnerKey("git", "cherry", "-v", "master123", "1.2.3"): {{output: ""}},
-		runnerKey("git", "branch", "--list", branch):           {{output: ""}},
-		runnerKey("git", "checkout", "develop"):                {{}},
-		runnerKey("git", "checkout", "-b", branch):             {{}},
+		runnerKey("git", "cherry", "-v", "master123", originTagRefs+"/1.2.3"): {{output: ""}},
+		runnerKey("git", "branch", "--list", branch):                          {{output: ""}},
+		runnerKey("git", "checkout", "develop"):                               {{}},
+		runnerKey("git", "checkout", "-b", branch):                            {{}},
 	})
 
 	var output bytes.Buffer
@@ -440,16 +445,16 @@ func TestAppRunCanWriteChangelogOnCurrentBranch(t *testing.T) {
 	writeFile(t, filepath.Join(dir, "CHANGELOG.md"), "# History\n")
 
 	runner := newScriptedRunner(map[string][]runnerResult{
-		runnerKey("git", "fetch", "--tags", "origin"):           {{}},
-		runnerKey("git", "rev-list", "--tags", "--max-count=1"): {{output: "tagcommit\n"}},
-		runnerKey("git", "describe", "--tags", "tagcommit"):     {{output: "1.2.3\n"}},
-		runnerKey("git", "rev-parse", "origin/master"):          {{output: "master123\n"}},
-		runnerKey("git", "log", "--pretty=format:%h|%an|%s|%cs", "--no-merges", "1.2.3..HEAD"): {{
+		runnerKey("git", testOriginFetchArgs...):                                    {{}},
+		runnerKey("git", "rev-list", "--glob="+originTagRefs+"/*", "--max-count=1"): {{output: "tagcommit\n"}},
+		runnerKey("git", "for-each-ref", "--points-at", "tagcommit", "--sort=refname", "--sort=-taggerdate", "--count=1", "--format=%(refname:lstrip=4)", originTagRefs): {{output: "1.2.3\n"}},
+		runnerKey("git", "rev-parse", "origin/master"): {{output: "master123\n"}},
+		runnerKey("git", "log", "--pretty=format:%h|%an|%s|%cs", "--no-merges", originTagRefs+"/1.2.3..HEAD"): {{
 			output: "001|Dev One|[OPS-AB111111-CD111111] fix: исправлена проверка|2026-01-01",
 		}},
-		runnerKey("git", "cherry", "-v", "master123", "1.2.3"):               {{output: ""}},
-		runnerKey("git", "add", "./CHANGELOG.md"):                            {{}},
-		runnerKey("git", "commit", "-m", "wip: Отредактирован CHANGELOG.md"): {{}},
+		runnerKey("git", "cherry", "-v", "master123", originTagRefs+"/1.2.3"): {{output: ""}},
+		runnerKey("git", "add", "./CHANGELOG.md"):                             {{}},
+		runnerKey("git", "commit", "-m", "wip: Отредактирован CHANGELOG.md"):  {{}},
 	})
 
 	var output bytes.Buffer
@@ -500,17 +505,17 @@ func TestAppRunUsesSavedChangelogBranchModeWithoutAsking(t *testing.T) {
 
 	branch := "feature/OPS-AB111111-CD111111-assign-to-changelog"
 	runner := newScriptedRunner(map[string][]runnerResult{
-		runnerKey("git", "fetch", "--tags", "origin"):           {{}},
-		runnerKey("git", "rev-list", "--tags", "--max-count=1"): {{output: "tagcommit\n"}},
-		runnerKey("git", "describe", "--tags", "tagcommit"):     {{output: "1.2.3\n"}},
-		runnerKey("git", "rev-parse", "origin/master"):          {{output: "master123\n"}},
-		runnerKey("git", "log", "--pretty=format:%h|%an|%s|%cs", "--no-merges", "1.2.3..develop"): {{
+		runnerKey("git", testOriginFetchArgs...):                                    {{}},
+		runnerKey("git", "rev-list", "--glob="+originTagRefs+"/*", "--max-count=1"): {{output: "tagcommit\n"}},
+		runnerKey("git", "for-each-ref", "--points-at", "tagcommit", "--sort=refname", "--sort=-taggerdate", "--count=1", "--format=%(refname:lstrip=4)", originTagRefs): {{output: "1.2.3\n"}},
+		runnerKey("git", "rev-parse", "origin/master"): {{output: "master123\n"}},
+		runnerKey("git", "log", "--pretty=format:%h|%an|%s|%cs", "--no-merges", originTagRefs+"/1.2.3..develop"): {{
 			output: "001|Dev One|[OPS-AB111111-CD111111] fix: исправлена проверка|2026-01-01",
 		}},
-		runnerKey("git", "cherry", "-v", "master123", "1.2.3"): {{output: ""}},
-		runnerKey("git", "branch", "--list", branch):           {{output: ""}},
-		runnerKey("git", "checkout", "develop"):                {{}},
-		runnerKey("git", "checkout", "-b", branch):             {{}},
+		runnerKey("git", "cherry", "-v", "master123", originTagRefs+"/1.2.3"): {{output: ""}},
+		runnerKey("git", "branch", "--list", branch):                          {{output: ""}},
+		runnerKey("git", "checkout", "develop"):                               {{}},
+		runnerKey("git", "checkout", "-b", branch):                            {{}},
 	})
 
 	var output bytes.Buffer
@@ -526,12 +531,12 @@ func TestAppRunUsesSavedChangelogBranchModeWithoutAsking(t *testing.T) {
 	}
 
 	wantCommands := [][]string{
-		{"git", "fetch", "--tags", "origin"},
-		{"git", "rev-list", "--tags", "--max-count=1"},
-		{"git", "describe", "--tags", "tagcommit"},
+		append([]string{"git"}, testOriginFetchArgs...),
+		{"git", "rev-list", "--glob=" + originTagRefs + "/*", "--max-count=1"},
+		{"git", "for-each-ref", "--points-at", "tagcommit", "--sort=refname", "--sort=-taggerdate", "--count=1", "--format=%(refname:lstrip=4)", originTagRefs},
 		{"git", "rev-parse", "origin/master"},
-		{"git", "log", "--pretty=format:%h|%an|%s|%cs", "--no-merges", "1.2.3..develop"},
-		{"git", "cherry", "-v", "master123", "1.2.3"},
+		{"git", "log", "--pretty=format:%h|%an|%s|%cs", "--no-merges", originTagRefs + "/1.2.3..develop"},
+		{"git", "cherry", "-v", "master123", originTagRefs + "/1.2.3"},
 		{"git", "branch", "--list", branch},
 		{"git", "checkout", "develop"},
 		{"git", "checkout", "-b", branch},
@@ -560,14 +565,14 @@ func TestAppRunCancelsBeforeCreatingBranch(t *testing.T) {
 			writeFile(t, "CHANGELOG.md", initialChangelog)
 
 			runner := newScriptedRunner(map[string][]runnerResult{
-				runnerKey("git", "fetch", "--tags", "origin"):           {{}},
-				runnerKey("git", "rev-list", "--tags", "--max-count=1"): {{output: "tagcommit\n"}},
-				runnerKey("git", "describe", "--tags", "tagcommit"):     {{output: "1.2.3\n"}},
-				runnerKey("git", "rev-parse", "origin/master"):          {{output: "master123\n"}},
-				runnerKey("git", "log", "--pretty=format:%h|%an|%s|%cs", "--no-merges", "1.2.3..develop"): {{
+				runnerKey("git", testOriginFetchArgs...):                                    {{}},
+				runnerKey("git", "rev-list", "--glob="+originTagRefs+"/*", "--max-count=1"): {{output: "tagcommit\n"}},
+				runnerKey("git", "for-each-ref", "--points-at", "tagcommit", "--sort=refname", "--sort=-taggerdate", "--count=1", "--format=%(refname:lstrip=4)", originTagRefs): {{output: "1.2.3\n"}},
+				runnerKey("git", "rev-parse", "origin/master"): {{output: "master123\n"}},
+				runnerKey("git", "log", "--pretty=format:%h|%an|%s|%cs", "--no-merges", originTagRefs+"/1.2.3..develop"): {{
 					output: "001|Dev One|[OPS-AB111111-CD111111] fix: исправлена проверка|2026-01-01",
 				}},
-				runnerKey("git", "cherry", "-v", "master123", "1.2.3"): {{}},
+				runnerKey("git", "cherry", "-v", "master123", originTagRefs+"/1.2.3"): {{}},
 			})
 			app := NewApp(nil, strings.NewReader("\n\n"+tt.answer), &bytes.Buffer{}, fixedTime, runner)
 			if err := app.Run(); err == nil || !strings.Contains(err.Error(), tt.want) {
@@ -600,17 +605,17 @@ func TestAppRunAcceptsDefaultYesForFinalConfirmation(t *testing.T) {
 
 	branch := "feature/OPS-AB111111-CD111111-assign-to-changelog"
 	runner := newScriptedRunner(map[string][]runnerResult{
-		runnerKey("git", "fetch", "--tags", "origin"):           {{}},
-		runnerKey("git", "rev-list", "--tags", "--max-count=1"): {{output: "tagcommit\n"}},
-		runnerKey("git", "describe", "--tags", "tagcommit"):     {{output: "1.2.3\n"}},
-		runnerKey("git", "rev-parse", "origin/master"):          {{output: "master123\n"}},
-		runnerKey("git", "log", "--pretty=format:%h|%an|%s|%cs", "--no-merges", "1.2.3..HEAD"): {{
+		runnerKey("git", testOriginFetchArgs...):                                    {{}},
+		runnerKey("git", "rev-list", "--glob="+originTagRefs+"/*", "--max-count=1"): {{output: "tagcommit\n"}},
+		runnerKey("git", "for-each-ref", "--points-at", "tagcommit", "--sort=refname", "--sort=-taggerdate", "--count=1", "--format=%(refname:lstrip=4)", originTagRefs): {{output: "1.2.3\n"}},
+		runnerKey("git", "rev-parse", "origin/master"): {{output: "master123\n"}},
+		runnerKey("git", "log", "--pretty=format:%h|%an|%s|%cs", "--no-merges", originTagRefs+"/1.2.3..HEAD"): {{
 			output: "001|Dev One|[OPS-AB111111-CD111111] fix: исправлена проверка|2026-01-01",
 		}},
-		runnerKey("git", "cherry", "-v", "master123", "1.2.3"): {{output: ""}},
-		runnerKey("git", "branch", "--list", branch):           {{output: ""}},
-		runnerKey("git", "checkout", "develop"):                {{}},
-		runnerKey("git", "checkout", "-b", branch):             {{}},
+		runnerKey("git", "cherry", "-v", "master123", originTagRefs+"/1.2.3"): {{output: ""}},
+		runnerKey("git", "branch", "--list", branch):                          {{output: ""}},
+		runnerKey("git", "checkout", "develop"):                               {{}},
+		runnerKey("git", "checkout", "-b", branch):                            {{}},
 	})
 
 	var output bytes.Buffer
@@ -651,17 +656,17 @@ func TestAppRunSkipsFinalConfirmationWhenCommitPreferenceIsSaved(t *testing.T) {
 
 	branch := "feature/OPS-AB111111-CD111111-assign-to-changelog"
 	runner := newScriptedRunner(map[string][]runnerResult{
-		runnerKey("git", "fetch", "--tags", "origin"):           {{}},
-		runnerKey("git", "rev-list", "--tags", "--max-count=1"): {{output: "tagcommit\n"}},
-		runnerKey("git", "describe", "--tags", "tagcommit"):     {{output: "1.2.3\n"}},
-		runnerKey("git", "rev-parse", "origin/master"):          {{output: "master123\n"}},
-		runnerKey("git", "log", "--pretty=format:%h|%an|%s|%cs", "--no-merges", "1.2.3..HEAD"): {{
+		runnerKey("git", testOriginFetchArgs...):                                    {{}},
+		runnerKey("git", "rev-list", "--glob="+originTagRefs+"/*", "--max-count=1"): {{output: "tagcommit\n"}},
+		runnerKey("git", "for-each-ref", "--points-at", "tagcommit", "--sort=refname", "--sort=-taggerdate", "--count=1", "--format=%(refname:lstrip=4)", originTagRefs): {{output: "1.2.3\n"}},
+		runnerKey("git", "rev-parse", "origin/master"): {{output: "master123\n"}},
+		runnerKey("git", "log", "--pretty=format:%h|%an|%s|%cs", "--no-merges", originTagRefs+"/1.2.3..HEAD"): {{
 			output: "001|Dev One|[OPS-AB111111-CD111111] fix: исправлена проверка|2026-01-01",
 		}},
-		runnerKey("git", "cherry", "-v", "master123", "1.2.3"): {{output: ""}},
-		runnerKey("git", "branch", "--list", branch):           {{output: ""}},
-		runnerKey("git", "checkout", "develop"):                {{}},
-		runnerKey("git", "checkout", "-b", branch):             {{}},
+		runnerKey("git", "cherry", "-v", "master123", originTagRefs+"/1.2.3"): {{output: ""}},
+		runnerKey("git", "branch", "--list", branch):                          {{output: ""}},
+		runnerKey("git", "checkout", "develop"):                               {{}},
+		runnerKey("git", "checkout", "-b", branch):                            {{}},
 	})
 
 	var output bytes.Buffer
@@ -697,17 +702,17 @@ func TestAppRunWritesChangelogWithoutCommitWhenCommitIsDeclined(t *testing.T) {
 
 	branch := "feature/OPS-AB111111-CD111111-assign-to-changelog"
 	runner := newScriptedRunner(map[string][]runnerResult{
-		runnerKey("git", "fetch", "--tags", "origin"):           {{}},
-		runnerKey("git", "rev-list", "--tags", "--max-count=1"): {{output: "tagcommit\n"}},
-		runnerKey("git", "describe", "--tags", "tagcommit"):     {{output: "1.2.3\n"}},
-		runnerKey("git", "rev-parse", "origin/master"):          {{output: "master123\n"}},
-		runnerKey("git", "log", "--pretty=format:%h|%an|%s|%cs", "--no-merges", "1.2.3..develop"): {{
+		runnerKey("git", testOriginFetchArgs...):                                    {{}},
+		runnerKey("git", "rev-list", "--glob="+originTagRefs+"/*", "--max-count=1"): {{output: "tagcommit\n"}},
+		runnerKey("git", "for-each-ref", "--points-at", "tagcommit", "--sort=refname", "--sort=-taggerdate", "--count=1", "--format=%(refname:lstrip=4)", originTagRefs): {{output: "1.2.3\n"}},
+		runnerKey("git", "rev-parse", "origin/master"): {{output: "master123\n"}},
+		runnerKey("git", "log", "--pretty=format:%h|%an|%s|%cs", "--no-merges", originTagRefs+"/1.2.3..develop"): {{
 			output: "001|Dev One|[OPS-AB111111-CD111111] fix: исправлена проверка|2026-01-01",
 		}},
-		runnerKey("git", "cherry", "-v", "master123", "1.2.3"): {{output: ""}},
-		runnerKey("git", "branch", "--list", branch):           {{output: ""}},
-		runnerKey("git", "checkout", "develop"):                {{}},
-		runnerKey("git", "checkout", "-b", branch):             {{}},
+		runnerKey("git", "cherry", "-v", "master123", originTagRefs+"/1.2.3"): {{output: ""}},
+		runnerKey("git", "branch", "--list", branch):                          {{output: ""}},
+		runnerKey("git", "checkout", "develop"):                               {{}},
+		runnerKey("git", "checkout", "-b", branch):                            {{}},
 	})
 
 	var output bytes.Buffer
@@ -727,12 +732,12 @@ func TestAppRunWritesChangelogWithoutCommitWhenCommitIsDeclined(t *testing.T) {
 	}
 
 	wantCommands := [][]string{
-		{"git", "fetch", "--tags", "origin"},
-		{"git", "rev-list", "--tags", "--max-count=1"},
-		{"git", "describe", "--tags", "tagcommit"},
+		append([]string{"git"}, testOriginFetchArgs...),
+		{"git", "rev-list", "--glob=" + originTagRefs + "/*", "--max-count=1"},
+		{"git", "for-each-ref", "--points-at", "tagcommit", "--sort=refname", "--sort=-taggerdate", "--count=1", "--format=%(refname:lstrip=4)", originTagRefs},
 		{"git", "rev-parse", "origin/master"},
-		{"git", "log", "--pretty=format:%h|%an|%s|%cs", "--no-merges", "1.2.3..develop"},
-		{"git", "cherry", "-v", "master123", "1.2.3"},
+		{"git", "log", "--pretty=format:%h|%an|%s|%cs", "--no-merges", originTagRefs + "/1.2.3..develop"},
+		{"git", "cherry", "-v", "master123", originTagRefs + "/1.2.3"},
 		{"git", "branch", "--list", branch},
 		{"git", "checkout", "develop"},
 		{"git", "checkout", "-b", branch},
@@ -757,14 +762,14 @@ func TestAppRunReturnsErrorWhenNoSupportedCommitsFound(t *testing.T) {
 	}, "\n"))
 
 	runner := newScriptedRunner(map[string][]runnerResult{
-		runnerKey("git", "fetch", "--tags", "origin"):           {{}},
-		runnerKey("git", "rev-list", "--tags", "--max-count=1"): {{output: "tagcommit\n"}},
-		runnerKey("git", "describe", "--tags", "tagcommit"):     {{output: "1.2.3\n"}},
-		runnerKey("git", "rev-parse", "origin/master"):          {{output: "master123\n"}},
-		runnerKey("git", "log", "--pretty=format:%h|%an|%s|%cs", "--no-merges", "1.2.3..HEAD"): {{
+		runnerKey("git", testOriginFetchArgs...):                                    {{}},
+		runnerKey("git", "rev-list", "--glob="+originTagRefs+"/*", "--max-count=1"): {{output: "tagcommit\n"}},
+		runnerKey("git", "for-each-ref", "--points-at", "tagcommit", "--sort=refname", "--sort=-taggerdate", "--count=1", "--format=%(refname:lstrip=4)", originTagRefs): {{output: "1.2.3\n"}},
+		runnerKey("git", "rev-parse", "origin/master"): {{output: "master123\n"}},
+		runnerKey("git", "log", "--pretty=format:%h|%an|%s|%cs", "--no-merges", originTagRefs+"/1.2.3..HEAD"): {{
 			output: "001|Dev One|[OPS-AB111111-CD111111] docs: обновлена справка|2026-01-01",
 		}},
-		runnerKey("git", "cherry", "-v", "master123", "1.2.3"): {{output: ""}},
+		runnerKey("git", "cherry", "-v", "master123", originTagRefs+"/1.2.3"): {{output: ""}},
 	})
 
 	app := NewApp(nil, strings.NewReader("\n\n\n"), &bytes.Buffer{}, fixedTime, runner)

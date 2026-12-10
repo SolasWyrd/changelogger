@@ -67,8 +67,8 @@ func TestRepositoryLinkFromRemote(t *testing.T) {
 
 func TestGitLastTag(t *testing.T) {
 	runner := newScriptedRunner(map[string][]runnerResult{
-		runnerKey("git", "rev-list", "--tags", "--max-count=1"): {{output: "abc123\n"}},
-		runnerKey("git", "describe", "--tags", "abc123"):        {{output: "1.2.3\n"}},
+		runnerKey("git", "rev-list", "--glob="+originTagRefs+"/*", "--max-count=1"):                                                                                   {{output: "abc123\n"}},
+		runnerKey("git", "for-each-ref", "--points-at", "abc123", "--sort=refname", "--sort=-taggerdate", "--count=1", "--format=%(refname:lstrip=4)", originTagRefs): {{output: "1.2.3\n"}},
 	})
 
 	tag, err := (Git{runner: runner}).LastTag()
@@ -83,7 +83,7 @@ func TestGitLastTag(t *testing.T) {
 func TestGitLastTagReturnsErrorsForMissingValues(t *testing.T) {
 	t.Run("empty commit", func(t *testing.T) {
 		runner := newScriptedRunner(map[string][]runnerResult{
-			runnerKey("git", "rev-list", "--tags", "--max-count=1"): {{output: "\n"}},
+			runnerKey("git", "rev-list", "--glob="+originTagRefs+"/*", "--max-count=1"): {{output: "\n"}},
 		})
 
 		_, err := (Git{runner: runner}).LastTag()
@@ -94,8 +94,8 @@ func TestGitLastTagReturnsErrorsForMissingValues(t *testing.T) {
 
 	t.Run("empty tag", func(t *testing.T) {
 		runner := newScriptedRunner(map[string][]runnerResult{
-			runnerKey("git", "rev-list", "--tags", "--max-count=1"): {{output: "abc123\n"}},
-			runnerKey("git", "describe", "--tags", "abc123"):        {{output: "\n"}},
+			runnerKey("git", "rev-list", "--glob="+originTagRefs+"/*", "--max-count=1"):                                                                                   {{output: "abc123\n"}},
+			runnerKey("git", "for-each-ref", "--points-at", "abc123", "--sort=refname", "--sort=-taggerdate", "--count=1", "--format=%(refname:lstrip=4)", originTagRefs): {{output: "\n"}},
 		})
 
 		_, err := (Git{runner: runner}).LastTag()
@@ -135,10 +135,10 @@ func TestGitMasterCommitTrimsOutput(t *testing.T) {
 
 func TestGitChangeLinesUsesRequestedTargetAndIncludesCherryLinesWhenAvailable(t *testing.T) {
 	runner := newScriptedRunner(map[string][]runnerResult{
-		runnerKey("git", "log", "--pretty=format:%h|%an|%s|%cs", "--no-merges", "1.2.3..HEAD"): {{
+		runnerKey("git", "log", "--pretty=format:%h|%an|%s|%cs", "--no-merges", originTagRefs+"/1.2.3..HEAD"): {{
 			output: "001|Dev One|[OPS-AB111111-CD111111] feat: добавлен экспорт|2026-01-01\n",
 		}},
-		runnerKey("git", "cherry", "-v", "master123", "1.2.3"): {{
+		runnerKey("git", "cherry", "-v", "master123", originTagRefs+"/1.2.3"): {{
 			output: "+ 002 [OPS-AB222222-CD222222] fix: исправлена проверка\n",
 		}},
 	})
@@ -159,10 +159,10 @@ func TestGitChangeLinesUsesRequestedTargetAndIncludesCherryLinesWhenAvailable(t 
 
 func TestGitChangeLinesIgnoresCherryError(t *testing.T) {
 	runner := newScriptedRunner(map[string][]runnerResult{
-		runnerKey("git", "log", "--pretty=format:%h|%an|%s|%cs", "--no-merges", "1.2.3..develop"): {{
+		runnerKey("git", "log", "--pretty=format:%h|%an|%s|%cs", "--no-merges", originTagRefs+"/1.2.3..develop"): {{
 			output: "001|Dev One|[OPS-AB111111-CD111111] feat: добавлен экспорт|2026-01-01\n",
 		}},
-		runnerKey("git", "cherry", "-v", "master123", "1.2.3"): {{
+		runnerKey("git", "cherry", "-v", "master123", originTagRefs+"/1.2.3"): {{
 			err: errors.New("not available"),
 		}},
 	})
